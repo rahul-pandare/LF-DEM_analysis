@@ -24,21 +24,21 @@ system_platform = platform.system()
 
 if system_platform == 'Darwin':  # macOS
     topDir = Path("/Volumes/rahul_2TB/rigid/mu_inf/")
-    fig_save_path = Path("/Users/rahul/City College Dropbox/Rahul Pandare/CUNY/research/bidisperse_project/figures/ang_vel/")
+    figSavePath = Path("/Users/rahul/City College Dropbox/Rahul Pandare/CUNY/research/bidisperse_project/figures/ang_vel/")
 elif system_platform == 'Linux':
-    topDir = Path("/media/rahul_2TB/rigid/mu_inf/")
-    fig_save_path = Path("/media/Linux_1TB/City College Dropbox/Rahul Pandare/CUNY/research/bidisperse_project/figures/ang_vel/")
+    topDir = Path("/media/rahul/rahul_2TB/rigid/mu_inf/")
+    figSavePath = Path("/home/rahul/City College Dropbox/Rahul Pandare/CUNY/research/bidisperse_project/figures/ang_vel/")
 else:
     raise OSError(f"Unsupported OS: {system_platform}")
 
 # Validate paths
-for path in [topDir, fig_save_path]:
+for path in [topDir, figSavePath]:
     if not path.exists():
         print(f"Error: Path '{path}' not found. Check mount point.")
 
 # Simulation parameters.
 npp    = 1000
-phi    = [0.77] #, 0.71, 0.72, 0.73, 0.74, 0.75, 0.76]
+phi    = [0.76] #, 0.71, 0.72, 0.73, 0.74, 0.75, 0.76]
 ar     = [1.4]  #, 1.4, 1.8, 2.0, 4.0]
 vr     = ['0.5']
 numRum = 1
@@ -64,10 +64,10 @@ plt.rcParams['text.latex.preamble']= r"\usepackage{amsmath}"
 matplotlib.use('Agg')
 
 # Frame details
-# startFrame = 100
-# endFrame   = 1650
+startFrame = 200
+endFrame   = 600
 #or
-frames     = [715, 716, 717]
+#frames     = [715, 716, 717]
 
 for j in range(len(phi)):
     phii = phi[j]
@@ -92,11 +92,11 @@ for j in range(len(phi)):
                 Lx = float(parLines[3].split()[2]) 
                 Lz = float(parLines[3].split()[2])
 
-                directory = f'{fig_save_path}/phi_{phii}_ar_{ar[k]}_vr_{vr[l]}_rig'
+                directory = f'{figSavePath}/phi_{phii}_ar_{ar[k]}_vr_{vr[l]}_rig'
                 os.makedirs(directory, exist_ok=True)
                 
-                #for frame in tqdm(range(startFrame, endFrame), desc="Outer loop"):
-                for frame in tqdm(frames, desc="Inner loop", leave=False):
+                for frame in tqdm(range(startFrame, endFrame), desc=f"frames phi: {phii}"):
+                #for frame in tqdm(frames, desc="Inner loop", leave=False):
                     # Particle sizes and radii.
                     px = particlesList[frame][:,2]
                     pz = particlesList[frame][:,3]
