@@ -1,9 +1,9 @@
 import os
 import glob
-from tqdm import tqdm           # type: ignore
-import matplotlib               # type: ignore
-import numpy             as np  # type: ignore
-import matplotlib.pyplot as plt # type: ignore
+from   tqdm import tqdm           # type: ignore
+import matplotlib                 # type: ignore
+import numpy             as np    # type: ignore
+import matplotlib.pyplot as plt   # type: ignore
 import src.readFiles as readFiles # type: ignore
 
 '''
@@ -17,12 +17,12 @@ NOTE: Script creates a directory to store snapshots if it does not exist already
 '''
 
 # Input and output paths
-topDir        = '/media/rahul/rahul_2TB/high_bidispersity/new_data/flow_curves/stress_200r/'
-fig_save_path = '/media/Linux_1TB/City College Dropbox/Rahul Pandare/CUNY/research/bidisperse_project/figures/movies/interactions/media_michel/'
+topDir      = '/media/rahul/rahul_2TB/high_bidispersity/new_data/flow_curves/stress_200r/'
+figSavePath = '/media/Linux_1TB/City College Dropbox/Rahul Pandare/CUNY/research/bidisperse_project/figures/movies/interactions/media_michel/'
 
 # Path errors.
 print(f"Error: Path '{topDir}' not found. Check mount point") if not os.path.exists(topDir) else None
-print(f"Error: Path '{fig_save_path}' not found. Check mount point") if not os.path.exists(fig_save_path) else None
+print(f"Error: Path '{figSavePath}' not found. Check mount point") if not os.path.exists(figSavePath) else None
 
 # Simulation parameters
 npp    = 1000
@@ -163,7 +163,7 @@ for j in range(len(phi)):
                     ax.axis('off')
                     ax.set_aspect('equal')
                     
-                    directory = f'{fig_save_path}phi_{phii}_ar_{ar[k]}_vr_{vr[l]}_int'
+                    directory = f'{figSavePath}phi_{phii}_ar_{ar[k]}_vr_{vr[l]}_int'
                     os.makedirs(directory, exist_ok=True)
                     fig.savefig(f'{directory}/{frame}.png', dpi=400)
                     #print(f'>     Processed frame: {frame}/{endFrame-1}      ')

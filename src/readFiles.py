@@ -91,7 +91,7 @@ def rigListFlat(rigFile):
     '''
     hashCounter = -3
     clusterIDs  = []
-    temp = []
+    temp        = []
     for line in rigFile:
         if line[0] == '#':
             hashCounter += 1

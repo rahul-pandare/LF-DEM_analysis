@@ -1,34 +1,36 @@
-import numpy as np # type: ignore
+import numpy         as np # type: ignore
+import src.readFiles as readFiles # type: ignore
 import os
 import glob
 
 """
-November 18, 2024
+November 18, 2024 : Initial version
+June      9, 2026 : Added readFiles plugin to read the rig_*.dat files
 RVP
 
 This script is used to calculate rigidity persistence in dense suspensions using auto correlation function
 """
 
-def rigList(rigFile):
-    hashCounter = -4
-    clusterIDs  = []
-    temp = []
-    for line in rigFile:
-        if line[0] == '#':
-            hashCounter += 1
-            if len(temp) > 0:
-                clusterIDs.append(temp)
-                temp = []
-        elif hashCounter >= 0:
-            temp.append(line.strip())
+# def rigList(rigFile):
+#     hashCounter = -4
+#     clusterIDs  = []
+#     temp = []
+#     for line in rigFile:
+#         if line[0] == '#':
+#             hashCounter += 1
+#             if len(temp) > 0:
+#                 clusterIDs.append(temp)
+#                 temp = []
+#         elif hashCounter >= 0:
+#             temp.append(line.strip())
             
-    rigClusterIDsList = []
-    for _, sampleList in enumerate(clusterIDs):
-        tempList = []
-        for kk in range(len(sampleList)):
-            tempList.append([int(indx) for indx in sampleList[kk].split(',')])
-        rigClusterIDsList.append(tempList)
-    return rigClusterIDsList
+#     rigClusterIDsList = []
+#     for _, sampleList in enumerate(clusterIDs):
+#         tempList = []
+#         for kk in range(len(sampleList)):
+#             tempList.append([int(indx) for indx in sampleList[kk].split(',')])
+#         rigClusterIDsList.append(tempList)
+#     return rigClusterIDsList
 
 npp     = 1000
 phi     = [0.77]#[0.72, 0.74, 0.75, 0.76, 0.765, 0.77, 0.78, 0.785, 0.79, 0.795, 0.80]
@@ -50,10 +52,12 @@ for j, arj in enumerate(ar):
                     if not os.path.exists(f'{workDir}/{rigPersFile}'):
                         print(f'Operating on - phi: {phik}, ar: {arj}, vr: {vrl}')
                         rigFile = open(glob.glob(f'{workDir}/rig_*.dat')[0])
-                        rigClusterIDs = rigList(rigFile)
+                        #rigClusterIDs = rigList(rigFile)
                         
-                        clusterIDs = [[np.nan] if len(samplelist[0]) < 2 else list({int(num) for sublist in samplelist for num in sublist}) for samplelist in rigClusterIDs]
-                        rigMatrix  = np.zeros((len(clusterIDs),npp), dtype=bool)
+                        clusterIDs = readFiles.rigListFlat(rigFile)
+                        #clusterIDs = [[np.nan] if len(samplelist[0]) < 2 else list({int(num) for sublist in samplelist for num in sublist}) for samplelist in rigClusterIDs]
+                        nFrames    = len(clusterIDs)
+                        rigMatrix  = np.zeros((nFrames, npp), dtype=bool)
                         ntaus      = len(clusterIDs[off:])
 
                         for ii,samplelist in enumerate(clusterIDs):

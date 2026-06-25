@@ -1,9 +1,9 @@
 from   pathlib import Path
+import platform
 from   tqdm import tqdm           # type: ignore
 import numpy as np                # type: ignore
 import os, glob, argparse
 import src.readFiles as readFiles # type: ignore
-
 
 '''
 April 29, 2026
@@ -16,174 +16,753 @@ This script computes the angular velocity correlation function w(r, theta) for d
 
 USE: from CLI, run as:
 python angularVelocityCorrelations.py allparticles
+
 python angularVelocityCorrelations.py rigidpairs
 python angularVelocityCorrelations.py nonrigidpairs
-python angularVelocityCorrelations.py all # to run all three computations sequentially.
+python angularVelocityCorrelations.py rignonrigpairs
+
+python angularVelocityCorrelations.py kneighbor
+python angularVelocityCorrelations.py nonkneighbor
+
+python angularVelocityCorrelations.py all # to run all the above computations sequentially.
 '''
+
+# Paths
+if platform.system() == 'Darwin':  # macOS
+    topDir = Path("/Volumes/rahul_2TB/michels_data/2D/")
+elif platform.system() == 'Linux':
+    topDir = Path("/media/rahul/rahul_2TB/michels_data/2D/")
+else:
+    raise OSError("Unsupported OS")
+    
 # Parameters
-topDir   = Path("/media/rahul/rahul_2TB/michels_data/2D/")
-phi      = [0.740, 0.742, 0.744, 0.746, 0.748, 0.750, 0.752, 0.754, 0.756, 0.758, 0.760, 
-            0.762, 0.764, 0.766, 0.768, 0.770, 0.772, 0.774, 0.776, 0.778, 0.780]
+phi      = np.arange(740, 806, 2) / 1000
+#phi      = np.array([740, 756, 758, 760, 800])/1000
 stress   = ['100']
 off      = 100
-override = True # To recompute and overwrite if the correlation file already exists. Set to False to skip existing files.
-
-# Shared functions for loading data, binning, and writing output.
-def _load_data(workDir):
-    ranSeedFile  = glob.glob(f'{workDir}/D2N*.dat')[0]
-    datFile      = glob.glob(f'{workDir}/data_*')[0]
-    parFile      = glob.glob(f'{workDir}/par_*')[0]
-    datdata      = np.genfromtxt(datFile)
-    srate        = datdata[:, 2]
-    minGap       = datdata[:, 13]
-    particleSize = np.genfromtxt(ranSeedFile, skip_header=2, usecols=-1)
-    parList      = readFiles.readParFile(open(parFile))
-    npp = int(np.genfromtxt(datFile, skip_header = 1, max_rows=1, comments='_')[2])
-    lx  = np.genfromtxt(datFile, skip_header = 3, max_rows=1, comments='_')[2]
-    lz  = np.genfromtxt(datFile, skip_header = 5, max_rows=1, comments='_')[2]
-    return parList, srate, particleSize, minGap, npp, lx, lz
-
-
-def _get_bins(particleSize, minGap, lx, lz):
-    dtheta   = 12 * np.pi / 180
-    dr       = 0.5
-    rmin     = np.min(particleSize) + np.min(minGap)
-    rmax     = np.max([lx, lz]) / 2.
-    rbin     = np.arange(rmin, rmax + dr, dr)
-    thetabin = np.arange(-np.pi, np.pi + dtheta, dtheta)
-    return rbin, thetabin, dr, dtheta
-
-
-def _write_output(workDir, outFile, wcorr, rbin, thetabin):
-    with open(f'{workDir}/{outFile}', 'w') as f:
-        f.write('# r bins\n')
-        f.write(' '.join(map(str, rbin)) + '\n\n')
-        f.write('# theta bins\n')
-        f.write(' '.join(map(str, thetabin)) + '\n\n')
-        f.write('\n'.join(' '.join(map(str, row)) for row in wcorr) + '\n')
-    print(f'Written: {workDir}/{outFile}')
-
-
-# compute loop
-def _compute(sigma, phir, parList, srate, rigClusterIDs, npp, lx, lz,
-             rbin, thetabin, dr, dtheta, mask_fn):
-
-    wcorr = np.zeros((len(rbin), len(thetabin)))
-    SSi   = range(off, len(parList))
-
-    for frame in tqdm(SSi, desc=f"Stress: {sigma}, phi: {phir}", leave=True, total=len(SSi)):
-        mat = parList[frame]
-        xp, zp = mat[:, 2], mat[:, 3]
-        w  = mat[:, 8] / srate[frame]
-        w -= np.mean(w)
-
-        xmat, zmat = np.outer(xp, np.ones(npp)), np.outer(zp, np.ones(npp))
-        dxij = xmat.T - xmat
-        dzij = zmat.T - zmat
-
-        dxij[dzij >  lz/2.] -= srate[frame] * lx
-        dxij[dzij < -lz/2.] += srate[frame] * lx
-        dxij[dxij >  lx/2.] -= lx;  dxij[dxij < -lx/2.] += lx
-        dzij[dzij >  lz/2.] -= lz;  dzij[dzij < -lz/2.] += lz
-
-        dij = np.sqrt(dxij**2 + dzij**2)
-        tij = np.arctan2(dzij, dxij)
-        wij = np.outer(w, w)
-        np.fill_diagonal(wij, 0)
-
-        rigBool = np.zeros(npp, dtype=bool)
-        rigBool[rigClusterIDs[frame]] = True
-        rigMat = np.outer(rigBool, rigBool)
-
-        for ij, r in enumerate(rbin[:-1]):
-            condr      = (dij >= r) & (dij < r + dr)
-            pair_mask  = mask_fn(condr, rigMat)   
-            theta_surf = (dtheta / 2) * (2 * r * dr + dr**2)
-            for ik, theta in enumerate(thetabin[:-1]):
-                condt = (tij[pair_mask] >= theta) & (tij[pair_mask] < theta + dtheta)
-                wcorr[ij, ik] += np.sum(wij[pair_mask][condt]) / theta_surf
-
-    wcorr /= len(SSi)
-    wcorr /= np.mean(wcorr)
-    return wcorr
-
-
-## Functions for different populations considered in the correlation.
+override = True # To recompute and overwrite if the correlation file already exists. Set to False to skip if file exists.
 
 def allparticles():
     print(f'\n[allparticles]\n')
-    outFile = 'angVel_Corr_allParticles.txt'
+    wCorrFile = 'angVel_Corr_allparticles.txt'
+    #wCorrFile = 'angVel_Corr_allparticles_nomean.txt'
     for sigma in stress:
-        for phik in phi:
-            phir    = f'{phik:.3f}'
+        for _, phik in enumerate(phi):
+            phir = '{:.3f}'.format(phik)
             workDir = f'{topDir}/sigma_{sigma}/phi_{phir}/'
-            if not os.path.exists(workDir): print(f'Not found: {workDir}'); continue
-            if not override and os.path.exists(f'{workDir}/{outFile}'): continue
+            if os.path.exists(workDir):
+                if (not os.path.exists(f'{workDir}/{wCorrFile}')) or override:
+                    #print(f'Operating on - phi: {phik}')
 
-            parList, srate, particleSize, minGap, npp, lx, lz = _load_data(workDir)
-            rbin, thetabin, dr, dtheta = _get_bins(particleSize, minGap, lx, lz)
-            rigFile       = open(glob.glob(f'{workDir}/rig_*.dat')[0])
-            rigClusterIDs = readFiles.rigListFlat(rigFile)
+                    ranSeedFile = glob.glob(f'{workDir}/D2N*.dat')[0] #"random_seed.dat"
+                    datFile     = glob.glob(f'{workDir}/data_*')[0]
+                    parFile     = glob.glob(f'{workDir}/par_*')[0]
+                    datdata     = np.genfromtxt(datFile)
+                    srate       = datdata[:, 2]
+                    minGap      = datdata[:,13]
 
-            #print(f'[allparticles] phi={phik}, sigma={sigma}')
-            wcorr = _compute(sigma, phir, parList, srate, rigClusterIDs, npp, lx, lz,
-                             rbin, thetabin, dr, dtheta,
-                             mask_fn = lambda condr, rigMat: condr)
-            _write_output(workDir, outFile, wcorr, rbin, thetabin)
+                    # Readind particle sizes and reading parameters files into a list
+                    particleSize = np.genfromtxt(ranSeedFile, skip_header=2, usecols=-1)
+                    parList      = readFiles.readParFile(open(parFile))
 
+                    # Box parameters
+                    lx  = np.genfromtxt(datFile, skip_header=3, max_rows=1, comments = '_')[2]
+                    lz  = np.genfromtxt(datFile, skip_header=5, max_rows=1, comments = '_')[2]
+
+                    # Bin parameters
+                    dtheta    = 12   # in degrees
+                    dr        = 0.5  # in unit length
+                    dtheta   *= np.pi/180  # converting to radians
+                    rmin      = np.min(particleSize) + np.min(minGap)
+                    rmax      = np.max([lx, lz])/2.
+                    rbin      = np.arange(rmin,   rmax + dr,      dr)
+                    thetabin  = np.arange(-np.pi, np.pi + dtheta, dtheta)
+                    wcorr     = np.zeros((len(rbin), len(thetabin))) # initializing the PDF array
+
+                    #SSi  = range(off, off+100)
+                    SSi  = range(off, len(parList))
+
+                    for frame in tqdm(SSi, desc=f"stress: {sigma}, phi: {phir}", leave=True, total=len(SSi)):
+                    #for ii, mat in enumerate(SSi):
+                        mat = parList[frame].copy()
+                        xp  = mat[:, 2].copy() # all particle x co-ordinates
+                        zp  = mat[:, 3].copy() # all particle z co-ordinates
+                        w   = mat[:, 8].copy()
+                        w  /= srate[frame] #angular velcoity
+                        w  -= np.mean(w)   #fluctuation
+
+                        # Inter-particle distances array 
+                        xmat, zmat = np.outer(xp, np.ones(len(xp))), np.outer(zp, np.ones(len(xp)))
+                        dxij, dzij = xmat.transpose() - xmat, zmat.transpose() - zmat
+
+                        # Lees Edwards boundary:
+                        dxij[dzij >  lz/2.] -= srate[frame]*lx
+                        dxij[dzij < -lz/2.] += srate[frame]*lx
+
+                        # peridodic:
+                        dxij[dxij >  lx/2.] -= lx
+                        dzij[dzij >  lz/2.] -= lz
+
+                        dxij[dxij < -lx/2.] += lx
+                        dzij[dzij < -lz/2.] += lz
+
+                        dij = np.sqrt(dxij**2 + dzij**2) # Absolute distance btw each pair
+                        tij = np.arctan2(dzij, dxij)     # Angle btw each pair
+                        wij = np.outer(w, w)     # outter product of angular velocity pairs
+                        np.fill_diagonal(wij, 0) # force setting self-correlation to zero
+
+                        for ij in range(len(rbin[0:-1])):
+                            condr = np.logical_and(dij >= rbin[ij], dij < (rbin[ij] + dr))
+                            t1ij  = tij[condr]
+                            w1ij  = wij[condr] 
+                            theta_surf = (dtheta/2) * (2*rbin[ij]*dr + dr**2) #different from michel's code
+
+                            for ik in range(len(thetabin[0:-1])):
+                                condt = np.logical_and(t1ij >= thetabin[ik], t1ij < (thetabin[ik] + dtheta))
+                                wcorr[ij, ik] += np.sum(w1ij[condt])/theta_surf
+
+                    #wcorrtheta /= npp/lx/lz  # normalize wrt bulk density value
+                    wcorr /= len(SSi)         # norm wrt number of steps
+                    wcorr /= np.abs(np.mean(wcorr))   # norm wrt mean
+
+                    # Writing the calculated PDF array into a text file
+                    txtFile = open(f'{workDir}/{wCorrFile}', 'w')
+                    txtFile.write('# r bins \n')
+                    txtFile.write(" ".join(map(str, rbin)))
+                    txtFile.write("\n\n")
+
+                    txtFile.write('# theta bins \n')
+                    txtFile.write(" ".join(map(str, thetabin)))
+                    txtFile.write("\n\n")
+
+                    txtFile.write("\n".join(" ".join(map(str, row)) for row in wcorr) + "\n")
+                    txtFile.close()
+
+                    #print(f'Done - NP_{str(npp)}/phi_{phir}\n')
+                    del wcorr, dtheta, dr, rmin, rmax, rbin, thetabin, dij, tij, wij, mat, xp, zp, w
+
+            else:
+                print(f'{workDir} - Not found')
+            
+##############################################################################################
 
 def rigidpairs():
     print(f'\n[rigidpairs]\n')
-    outFile = 'angVel_Corr_rigidpairs.txt'
+    wCorrFile = 'angVel_Corr_rigidpairs.txt'
+    #wCorrFile = 'angVel_Corr_rigidpairs_nomean.txt'
     for sigma in stress:
-        for phik in phi:
-            phir    = f'{phik:.3f}'
+        for _, phik in enumerate(phi):
+            phir    = '{:.3f}'.format(phik)
             workDir = f'{topDir}/sigma_{sigma}/phi_{phir}/'
-            if not os.path.exists(workDir): print(f'Not found: {workDir}'); continue
-            if not override and os.path.exists(f'{workDir}/{outFile}'): continue
+            if os.path.exists(workDir):
+                if (not os.path.exists(f'{workDir}/{wCorrFile}')) or override:
+                    #print(f'Operating on - phi: {phik}')
+                    rigFile       = open(glob.glob(f'{workDir}/rig_*.dat')[0])
+                    rigClusterIDs = readFiles.rigListFlat(rigFile)
 
-            parList, srate, particleSize, minGap, npp, lx, lz = _load_data(workDir)
-            rbin, thetabin, dr, dtheta = _get_bins(particleSize, minGap, lx, lz)
-            rigFile       = open(glob.glob(f'{workDir}/rig_*.dat')[0])
-            rigClusterIDs = readFiles.rigListFlat(rigFile)
+                    ranSeedFile = glob.glob(f'{workDir}/D2N*.dat')[0] #"random_seed.dat"
+                    datFile     = glob.glob(f'{workDir}/data_*')[0]
+                    parFile     = glob.glob(f'{workDir}/par_*')[0]
+                    datdata     = np.genfromtxt(datFile)
+                    srate       = datdata[:, 2]
+                    minGap      = datdata[:,13]
 
-            #print(f'[rigidpairs] phi={phik}, sigma={sigma}')
-            wcorr = _compute(sigma, phir, parList, srate, rigClusterIDs, npp, lx, lz,
-                             rbin, thetabin, dr, dtheta,
-                             mask_fn = lambda condr, rigMat: condr & rigMat)
-            _write_output(workDir, outFile, wcorr, rbin, thetabin)
+                    # Readind particle sizes and reading parameters files into a list
+                    particleSize = np.genfromtxt(ranSeedFile, skip_header=2, usecols=-1)
+                    parList      = readFiles.readParFile(open(parFile))
 
+                    # Box parameters
+                    npp = int(np.genfromtxt(datFile, skip_header = 1, max_rows=1, comments='_')[2])
+                    lx  = np.genfromtxt(datFile, skip_header=3, max_rows=1, comments = '_')[2]
+                    lz  = np.genfromtxt(datFile, skip_header=5, max_rows=1, comments = '_')[2]
+
+                    # Bin parameters
+                    dtheta    = 12   # in degrees
+                    dr        = 0.5  # in unit length
+                    dtheta   *= np.pi/180  # converting to radians
+                    rmin      = np.min(particleSize) + np.min(minGap)
+                    rmax      = np.max([lx, lz])/2.
+                    rbin      = np.arange(rmin,   rmax + dr,      dr)
+                    thetabin  = np.arange(-np.pi, np.pi + dtheta, dtheta)
+                    wcorr     = np.zeros((len(rbin), len(thetabin))) # initializing the PDF array
+
+                    SSi  = range(off, len(parList))
+
+                    for frame in tqdm(SSi, desc=f"stress: {sigma}, phi: {phir}", leave=True, total=len(SSi)):
+                    #for ii, mat in enumerate(SSi):
+                        mat = parList[frame].copy()
+                        xp  = mat[:, 2].copy()
+                        zp  = mat[:, 3].copy() # all particle co-ordinates
+                        w   = mat[:, 8].copy()
+                        w  /= srate[frame] #angular velcoity
+                        w  -= np.mean(w)   #fluctuation
+
+                        # Inter-particle distances array 
+                        xmat, zmat = np.outer(xp, np.ones(len(xp))), np.outer(zp, np.ones(len(xp)))
+                        dxij, dzij = xmat.transpose() - xmat, zmat.transpose() - zmat
+
+                        # rigid mat
+                        rigBool = np.zeros(npp, dtype = bool)
+                        rigBool[list(set(rigClusterIDs[frame]))] = True
+                        rigMat = np.logical_and.outer(rigBool, rigBool) # True if both ij are rigid
+
+                        # Lees Edwards boundary:
+                        dxij[dzij >  lz/2.] -= srate[frame]*lx
+                        dxij[dzij < -lz/2.] += srate[frame]*lx
+                        
+                        # peridodic:
+                        dxij[dxij >  lx/2.] -= lx
+                        dzij[dzij >  lz/2.] -= lz
+                        
+                        dxij[dxij < -lx/2.] += lx
+                        dzij[dzij < -lz/2.] += lz
+
+                        dij = np.sqrt(dxij**2 + dzij**2) # Absolute distance btw each pair
+                        tij = np.arctan2(dzij, dxij)     # Angle btw each pair
+                        wij = np.outer(w, w) # outter product of angular velocity pairs
+                        np.fill_diagonal(wij, 0) # force setting self-correlation to zero
+                        
+                        for ij in range(len(rbin[0:-1])):
+                            condr = np.logical_and(dij >= rbin[ij], dij < (rbin[ij] + dr))
+                            t1ij  = tij[condr & rigMat]
+                            w1ij  = wij[condr & rigMat]
+                            theta_surf = (dtheta/2) * (2*rbin[ij]*dr + dr**2) #different from michel's code
+
+                            for ik in range(len(thetabin[0:-1])):
+                                condt = np.logical_and(t1ij >= thetabin[ik], t1ij < (thetabin[ik] + dtheta))
+                                wcorr[ij, ik] += np.sum(w1ij[condt])/theta_surf
+
+                    #wcorrtheta /= npp/lx/lz  # normalize wrt bulk density value
+                    wcorr /= len(SSi)         # norm wrt number of steps
+                    wcorr /= np.abs(np.mean(wcorr))   # norm wrt mean
+
+                    # Writing the calculated PDF array into a text file
+                    txtFile = open(f'{workDir}/{wCorrFile}', 'w')
+                    txtFile.write('# r bins \n')
+                    txtFile.write(" ".join(map(str, rbin)))
+                    txtFile.write("\n\n")
+
+                    txtFile.write('# theta bins \n')
+                    txtFile.write(" ".join(map(str, thetabin)))
+                    txtFile.write("\n\n")
+
+                    txtFile.write("\n".join(" ".join(map(str, row)) for row in wcorr) + "\n")
+                    txtFile.close()
+
+                    #print(f'Done - NP_{str(npp)}/phi_{phir}\n')
+                    del wcorr, dtheta, dr, rmin, rmax, rbin, thetabin, dij, tij, wij, mat, xp, zp, w
+
+            else:
+                print(f'{workDir} - Not found')
+
+##############################################################################################
 
 def nonrigidpairs():
     print(f'\n[nonrigidpairs]\n')
-    outFile = 'angVel_Corr_nonrigidpairs.txt'
+    wCorrFile = 'angVel_Corr_nonrigid.txt'
+    #wCorrFile = 'angVel_Corr_nonrigid_nomean.txt'
     for sigma in stress:
-        for phik in phi:
-            phir    = f'{phik:.3f}'
+        for _, phik in enumerate(phi):
+            phir    = '{:.3f}'.format(phik)
             workDir = f'{topDir}/sigma_{sigma}/phi_{phir}/'
-            if not os.path.exists(workDir): print(f'Not found: {workDir}'); continue
-            if not override and os.path.exists(f'{workDir}/{outFile}'): continue
+            if os.path.exists(workDir):
+                if (not os.path.exists(f'{workDir}/{wCorrFile}')) or override:
+                    #print(f'operating on - phi: {phik}')
+                    rigFile       = open(glob.glob(f'{workDir}/rig_*.dat')[0])
+                    rigClusterIDs = readFiles.rigListFlat(rigFile)
 
-            parList, srate, particleSize, minGap, npp, lx, lz = _load_data(workDir)
-            rbin, thetabin, dr, dtheta = _get_bins(particleSize, minGap, lx, lz)
-            rigFile       = open(glob.glob(f'{workDir}/rig_*.dat')[0])
-            rigClusterIDs = readFiles.rigListFlat(rigFile)
+                    ranSeedFile = glob.glob(f'{workDir}/D2N*.dat')[0] #"random_seed.dat"
+                    datFile     = glob.glob(f'{workDir}/data_*')[0]
+                    parFile     = glob.glob(f'{workDir}/par_*')[0]
+                    datdata     = np.genfromtxt(datFile)
+                    srate       = datdata[:, 2]
+                    minGap      = datdata[:,13]
 
-            #print(f'[nonrigidpairs] phi={phik}, sigma={sigma}')
-            wcorr = _compute(sigma, phir, parList, srate, rigClusterIDs, npp, lx, lz,
-                             rbin, thetabin, dr, dtheta,
-                             mask_fn=lambda condr, rigMat: condr & ~rigMat)
-            _write_output(workDir, outFile, wcorr, rbin, thetabin)
+                    # Readind particle sizes and reading parameters files into a list
+                    particleSize = np.genfromtxt(ranSeedFile, skip_header=2, usecols=-1)
+                    parList      = readFiles.readParFile(open(parFile))
 
-# TERMINAL DISPATCHER
+                    # Box parameters
+                    npp = int(np.genfromtxt(datFile, skip_header = 1, max_rows=1, comments='_')[2])
+                    lx  = np.genfromtxt(datFile, skip_header=3, max_rows=1, comments = '_')[2]
+                    lz = np.genfromtxt(datFile, skip_header=5, max_rows=1, comments = '_')[2]
+
+                    # Bin parameters
+                    dtheta    = 12   # in degrees
+                    dr        = 0.5  # in unit length
+                    dtheta   *= np.pi/180  # converting to radians
+                    rmin      = np.min(particleSize) + np.min(minGap)
+                    rmax      = np.max([lx, lz])/2.
+                    rbin      = np.arange(rmin,   rmax + dr,      dr)
+                    thetabin  = np.arange(-np.pi, np.pi + dtheta, dtheta)
+                    wcorr     = np.zeros((len(rbin), len(thetabin))) # initializing the PDF array
+
+                    SSi  = range(off, len(parList))
+
+                    for frame in tqdm(SSi, desc=f"stress: {sigma}, phi: {phir}", leave=True, total=len(SSi)):
+                    #for ii, mat in enumerate(SSi):
+                        mat = parList[frame].copy()
+                        xp  = mat[:,2].copy()
+                        zp  = mat[:,3].copy() # all particle co-ordinates
+                        w   = mat[:,8].copy()
+                        w  /= srate[frame] #angular velcoity
+                        w  -= np.mean(w) #fluctuation
+
+                        # Inter-particle distances array 
+                        xmat, zmat = np.outer(xp, np.ones(len(xp))), np.outer(zp, np.ones(len(xp)))
+                        dxij, dzij = xmat.transpose() - xmat, zmat.transpose() - zmat
+
+                        # rigid mat
+                        rigBool = np.zeros(npp, dtype=bool)
+                        rigBool[list(set(rigClusterIDs[frame]))] = True
+                        rigMat = np.logical_or.outer(rigBool, rigBool) # False if both ij are non-rigid
+
+                        # Lees Edwards boundary:
+                        dxij[dzij >  lz/2.] -= srate[frame]*lx
+                        dxij[dzij < -lz/2.] += srate[frame]*lx
+
+                        # peridodic:
+                        dxij[dxij >  lx/2.] -= lx
+                        dzij[dzij >  lz/2.] -= lz
+                        
+                        dxij[dxij < -lx/2.] += lx
+                        dzij[dzij < -lz/2.] += lz
+
+                        dij = np.sqrt(dxij**2 + dzij**2) # Absolute distance btw each pair
+                        tij = np.arctan2(dzij, dxij)     # Angle btw each pair
+                        wij = np.outer(w, w) # outter product of angular velocity pairs
+                        np.fill_diagonal(wij, 0) # force setting self-correlation to zero
+                        
+                        for ij in range(len(rbin[0:-1])):
+                            condr = np.logical_and(dij >= rbin[ij], dij < (rbin[ij] + dr))
+                            t1ij  = tij[condr & ~rigMat]
+                            w1ij  = wij[condr & ~rigMat]
+                            theta_surf = (dtheta/2) * (2*rbin[ij]*dr + dr**2) #area of sector
+
+                            for ik in range(len(thetabin[0:-1])):
+                                condt = np.logical_and(t1ij >= thetabin[ik], t1ij < (thetabin[ik] + dtheta))
+                                wcorr[ij, ik] += np.sum(w1ij[condt])/theta_surf
+
+                    #wcorrtheta /= npp/lx/lz  # normalize wrt bulk density value
+                    wcorr /= len(SSi)         # norm wrt number of steps
+                    wcorr /= np.abs(np.mean(wcorr))   # norm wrt mean
+
+                    # Writing the calculated PDF array into a text file
+                    txtFile = open(f'{workDir}/{wCorrFile}', 'w')
+                    txtFile.write('# r bins \n')
+                    txtFile.write(" ".join(map(str, rbin)))
+                    txtFile.write("\n\n")
+
+                    txtFile.write('# theta bins \n')
+                    txtFile.write(" ".join(map(str, thetabin)))
+                    txtFile.write("\n\n")
+
+                    txtFile.write("\n".join(" ".join(map(str, row)) for row in wcorr) + "\n")
+                    txtFile.close()
+
+                    #print(f'Done - NP_{str(npp)}/phi_{phir}\n')
+                    del wcorr, dtheta, dr, rmin, rmax, rbin, thetabin, dij, tij, wij, mat, xp, zp, w
+
+            else:
+                print(f'{workDir} - Not found')
+
+##############################################################################################
+
+def rignonrigpairs():
+    print(f'\n[rignonrigpairs]\n')
+    wCorrFile = 'angVel_Corr_rignonrig.txt'
+    #wCorrFile = 'angVel_Corr_rignonrig_nomean.txt'
+    for sigma in stress:
+        for _, phik in enumerate(phi):
+            phir    = '{:.3f}'.format(phik)
+            workDir = f'{topDir}/sigma_{sigma}/phi_{phir}/'
+            if os.path.exists(workDir):
+                if (not os.path.exists(f'{workDir}/{wCorrFile}')) or override:
+                    #print(f'operating on - phi: {phik}')
+                    rigFile       = open(glob.glob(f'{workDir}/rig_*.dat')[0])
+                    rigClusterIDs = readFiles.rigListFlat(rigFile)
+
+                    ranSeedFile = glob.glob(f'{workDir}/D2N*.dat')[0] #"random_seed.dat"
+                    datFile     = glob.glob(f'{workDir}/data_*')[0]
+                    parFile     = glob.glob(f'{workDir}/par_*')[0]
+                    datdata     = np.genfromtxt(datFile)
+                    srate       = datdata[:, 2]
+                    minGap      = datdata[:,13]
+
+                    # Readind particle sizes and reading parameters files into a list
+                    particleSize = np.genfromtxt(ranSeedFile, skip_header=2, usecols=-1)
+                    parList      = readFiles.readParFile(open(parFile))
+
+                    # Box parameters
+                    npp = int(np.genfromtxt(datFile, skip_header = 1, max_rows=1, comments='_')[2])
+                    lx  = np.genfromtxt(datFile, skip_header=3, max_rows=1, comments = '_')[2]
+                    lz = np.genfromtxt(datFile, skip_header=5, max_rows=1, comments = '_')[2]
+
+                    # Bin parameters
+                    dtheta    = 12   # in degrees
+                    dr        = 0.5  # in unit length
+                    dtheta   *= np.pi/180  # converting to radians
+                    rmin      = np.min(particleSize) + np.min(minGap)
+                    rmax      = np.max([lx, lz])/2.
+                    rbin      = np.arange(rmin,   rmax + dr,      dr)
+                    thetabin  = np.arange(-np.pi, np.pi + dtheta, dtheta)
+                    wcorr     = np.zeros((len(rbin), len(thetabin))) # initializing the PDF array
+
+                    SSi  = range(off, len(parList))
+
+                    for frame in tqdm(SSi, desc=f"stress: {sigma}, phi: {phir}", leave=True, total=len(SSi)):
+                    #for ii, mat in enumerate(SSi):
+                        mat = parList[frame].copy()
+                        xp  = mat[:,2].copy()
+                        zp  = mat[:,3].copy() # all particle co-ordinates
+                        w   = mat[:,8].copy()
+                        w  /= srate[frame] #angular velcoity
+                        w  -= np.mean(w) #fluctuation
+
+                        # Inter-particle distances array 
+                        xmat, zmat = np.outer(xp, np.ones(len(xp))), np.outer(zp, np.ones(len(xp)))
+                        dxij, dzij = xmat.transpose() - xmat, zmat.transpose() - zmat
+
+                        # rigid- non rigid mat
+                        rigBool = np.zeros(npp, dtype=bool)
+                        rigBool[list(set(rigClusterIDs[frame]))] = True
+                        rignonrigMat = np.logical_xor.outer(rigBool, rigBool).astype(bool) # only rig-nonrig pairs are True
+
+                        # Lees Edwards boundary:
+                        dxij[dzij >  lz/2.] -= srate[frame]*lx
+                        dxij[dzij < -lz/2.] += srate[frame]*lx
+
+                        # peridodic:
+                        dxij[dxij >  lx/2.] -= lx
+                        dzij[dzij >  lz/2.] -= lz
+                        
+                        dxij[dxij < -lx/2.] += lx
+                        dzij[dzij < -lz/2.] += lz
+
+                        dij = np.sqrt(dxij**2 + dzij**2) # Absolute distance btw each pair
+                        tij = np.arctan2(dzij, dxij)     # Angle btw each pair
+                        wij = np.outer(w, w) # outter product of angular velocity pairs
+                        np.fill_diagonal(wij, 0) # force setting self-correlation to zero
+                        
+                        for ij in range(len(rbin[0:-1])):
+                            condr = np.logical_and(dij >= rbin[ij], dij < (rbin[ij] + dr))
+                            t1ij  = tij[condr & rignonrigMat]
+                            w1ij  = wij[condr & rignonrigMat]
+                            theta_surf = (dtheta/2) * (2*rbin[ij]*dr + dr**2) #area of sector
+
+                            for ik in range(len(thetabin[0:-1])):
+                                condt = np.logical_and(t1ij >= thetabin[ik], t1ij < (thetabin[ik] + dtheta))
+                                wcorr[ij, ik] += np.sum(w1ij[condt])/theta_surf
+
+                    #wcorrtheta /= npp/lx/lz  # normalize wrt bulk density value
+                    wcorr /= len(SSi)         # norm wrt number of steps
+                    wcorr /= np.abs(np.mean(wcorr))   # norm wrt mean
+
+                    # Writing the calculated PDF array into a text file
+                    txtFile = open(f'{workDir}/{wCorrFile}', 'w')
+                    txtFile.write('# r bins \n')
+                    txtFile.write(" ".join(map(str, rbin)))
+                    txtFile.write("\n\n")
+
+                    txtFile.write('# theta bins \n')
+                    txtFile.write(" ".join(map(str, thetabin)))
+                    txtFile.write("\n\n")
+
+                    txtFile.write("\n".join(" ".join(map(str, row)) for row in wcorr) + "\n")
+                    txtFile.close()
+
+                    #print(f'Done - NP_{str(npp)}/phi_{phir}\n')
+                    del wcorr, dtheta, dr, rmin, rmax, rbin, thetabin, dij, tij, wij, mat, xp, zp, w
+
+            else:
+                print(f'{workDir} - Not found')
+
+##############################################################################################
+
+def kclusters(contmatrix, k=3):
+    cordination = contmatrix.sum(axis=1)
+    #neighbors   = {i: np.where(contMat[i] == 1)[0] for i in range(contMat.shape[0])}
+    knodes      = set(np.where(cordination >= k)[0])
+    neighbors   = {i: [j for j in np.where(contmatrix[i] == 1)[0] 
+                   if j in knodes] for i in knodes}
+    
+    visited  = set()
+    clusters = []
+
+    for node in knodes:
+        if node not in visited:
+            stack = [node]
+            cluster = set()
+
+            while stack:
+                current = stack.pop()
+                if current not in visited:
+                    visited.add(current)
+                    cluster.add(current)
+                    stack.extend(neighbors[current])
+
+            clusters.append(cluster)
+            
+    return clusters
+
+##################################################################################
+
+def kneigh(k=3):
+    print(f'\n[k-neighbors]\n')
+    wCorrFile = f'angVel_Corr_k{k}.txt'
+    #wCorrFile = 'angVel_Corr_k{k}_nomean.txt'
+    for sigma in stress:
+        for _, phik in enumerate(phi):
+            phir    = '{:.3f}'.format(phik)
+            workDir = f'{topDir}/sigma_{sigma}/phi_{phir}/'
+            if os.path.exists(workDir):
+                if (not os.path.exists(f'{workDir}/{wCorrFile}')) or override:
+                    ranSeed = glob.glob(f'{workDir}/D2N*.dat')[0]   #"random_seed.dat"
+                    datFile = glob.glob(f'{workDir}/data_*.dat')[0]
+                    parFile = glob.glob(f'{workDir}/par_*.dat')[0]
+                    intPath = glob.glob(f'{workDir}/int_*.dat')[0]
+                    datdata = np.genfromtxt(datFile)
+                    srate   = datdata[:, 2]
+                    minGap  = datdata[:,13]
+
+                    # Readind particle sizes and reading parameters files into a list
+                    particleSize = np.genfromtxt(ranSeed, skip_header=2, usecols=-1)
+                    parList      = readFiles.readParFile(open(parFile))
+                    intList      = readFiles.interactionsList(open(intPath))
+
+                    # Box parameters
+                    npp = int(np.genfromtxt(datFile, skip_header = 1, max_rows=1, comments='_')[2])
+                    lx  = np.genfromtxt(datFile, skip_header=3, max_rows=1, comments = '_')[2]
+                    lz  = np.genfromtxt(datFile, skip_header=5, max_rows=1, comments = '_')[2]
+
+                    # Bin parameters
+                    dtheta   = 12   # in degrees
+                    dr       = 0.5  # in unit length
+                    dtheta  *= np.pi/180  # converting to radians
+                    rmin     = np.min(particleSize) + np.min(minGap)
+                    rmax     = np.max([lx, lz])/2.
+                    rbin     = np.arange(rmin,   rmax + dr,      dr)
+                    thetabin = np.arange(-np.pi, np.pi + dtheta, dtheta)
+                    wcorr    = np.zeros((len(rbin), len(thetabin))) # initializing the PDF array
+
+                    SSi  = range(off, len(parList))
+
+                    for frame in tqdm(SSi, desc=f"stress: {sigma}, phi: {phir}", leave=True, total=len(SSi)):
+                        # Getting contMat from interactions
+                        frameList = intList[frame].copy()
+                        p1        = frameList[:, 0].astype(int).copy()
+                        p2        = frameList[:, 1].astype(int).copy()
+                        contState = frameList[:,10].copy()
+                        contMat   = np.zeros((npp, npp), dtype=np.uint8)
+                        mask      = contState == 2
+                        contMat[p1[mask], p2[mask]] = 1
+                        contMat[p2[mask], p1[mask]] = 1
+                        
+                        # k clusters
+                        kneighclusters = kclusters(contMat, k=k)
+                        kclusterFlat   = [item for subset in kneighclusters for item in subset]
+                        
+                        # Particle params
+                        mat = parList[frame].copy()
+                        xp  = mat[:, 2].copy()
+                        zp  = mat[:, 3].copy() # all particle co-ordinates
+                        w   = mat[:, 8].copy()
+                        w  /= srate[frame] #angular velcoity
+                        w  -= np.mean(w)   #fluctuation
+
+                        # Inter-particle distances array 
+                        xmat, zmat = np.outer(xp, np.ones(len(xp))), np.outer(zp, np.ones(len(xp)))
+                        dxij, dzij = xmat.transpose() - xmat, zmat.transpose() - zmat
+
+                        # rigid mat
+                        kneighBool = np.zeros(npp, dtype = bool)
+                        kneighBool[list(set(kclusterFlat))] = True
+                        kneighMat = np.outer(kneighBool, kneighBool)
+
+                        # Lees Edwards boundary:
+                        dxij[dzij >  lz/2.] -= srate[frame]*lx
+                        dxij[dzij < -lz/2.] += srate[frame]*lx
+                        
+                        # peridodic:
+                        dxij[dxij >  lx/2.] -= lx
+                        dzij[dzij >  lz/2.] -= lz
+                        
+                        dxij[dxij < -lx/2.] += lx
+                        dzij[dzij < -lz/2.] += lz
+
+                        dij = np.sqrt(dxij**2 + dzij**2) # Absolute distance btw each pair
+                        tij = np.arctan2(dzij, dxij)     # Angle btw each pair
+                        wij = np.outer(w, w)     # outter product of angular velocity pairs
+                        np.fill_diagonal(wij, 0) # force setting self-correlation to zero
+                        
+                        for ij in range(len(rbin[0:-1])):
+                            condr = np.logical_and(dij >= rbin[ij], dij < (rbin[ij] + dr))
+                            t1ij  = tij[condr & kneighMat]
+                            w1ij  = wij[condr & kneighMat]
+                            theta_surf = (dtheta/2) * (2*rbin[ij]*dr + dr**2) #different from michel's code
+
+                            for ik in range(len(thetabin[0:-1])):
+                                condt = np.logical_and(t1ij >= thetabin[ik], t1ij < (thetabin[ik] + dtheta))
+                                wcorr[ij, ik] += np.sum(w1ij[condt])/theta_surf
+
+                    #wcorrtheta /= npp/lx/lz  # normalize wrt bulk density value
+                    wcorr /= len(SSi)         # norm wrt number of steps
+                    wcorr /= np.abs(np.mean(wcorr))   # norm wrt mean
+
+                    # Writing the calculated PDF array into a text file
+                    txtFile = open(f'{workDir}/{wCorrFile}', 'w')
+                    txtFile.write('# r bins \n')
+                    txtFile.write(" ".join(map(str, rbin)))
+                    txtFile.write("\n\n")
+
+                    txtFile.write('# theta bins \n')
+                    txtFile.write(" ".join(map(str, thetabin)))
+                    txtFile.write("\n\n")
+
+                    txtFile.write("\n".join(" ".join(map(str, row)) for row in wcorr) + "\n")
+                    txtFile.close()
+
+                    #print(f'Done - NP_{str(npp)}/phi_{phir}\n')
+                    del wcorr, dtheta, dr, rmin, rmax, rbin, thetabin, dij, tij, wij, mat, xp, zp, w
+
+            else:
+                print(f'{workDir} - Not found')
+
+##################################################################################
+   
+def nonkneigh(k=3):
+    print(f'\n[non k-neighbors]\n')
+    wCorrFile = f'angVel_Corr_nonk{k}.txt'
+    #wCorrFile = 'angVel_Corr_nonk{k}_nomean.txt'
+    for sigma in stress:
+        for _, phik in enumerate(phi):
+            phir    = '{:.3f}'.format(phik)
+            workDir = f'{topDir}/sigma_{sigma}/phi_{phir}/'
+            if os.path.exists(workDir):
+                if (not os.path.exists(f'{workDir}/{wCorrFile}')) or override:
+                    ranSeed = glob.glob(f'{workDir}/D2N*.dat')[0]   #"random_seed.dat"
+                    datFile = glob.glob(f'{workDir}/data_*.dat')[0]
+                    parFile = glob.glob(f'{workDir}/par_*.dat')[0]
+                    intPath = glob.glob(f'{workDir}/int_*.dat')[0]
+                    datdata = np.genfromtxt(datFile)
+                    srate   = datdata[:, 2]
+                    minGap  = datdata[:,13]
+
+                    # Readind particle sizes and reading parameters files into a list
+                    particleSize = np.genfromtxt(ranSeed, skip_header=2, usecols=-1)
+                    parList      = readFiles.readParFile(open(parFile))
+                    intList      = readFiles.interactionsList(open(intPath))
+
+                    # Box parameters
+                    npp = int(np.genfromtxt(datFile, skip_header = 1, max_rows=1, comments='_')[2])
+                    lx  = np.genfromtxt(datFile, skip_header=3, max_rows=1, comments = '_')[2]
+                    lz  = np.genfromtxt(datFile, skip_header=5, max_rows=1, comments = '_')[2]
+
+                    # Bin parameters
+                    dtheta    = 12   # in degrees
+                    dr        = 0.5  # in unit length
+                    dtheta   *= np.pi/180  # converting to radians
+                    rmin      = np.min(particleSize) + np.min(minGap)
+                    rmax      = np.max([lx, lz])/2.
+                    rbin      = np.arange(rmin,   rmax + dr,      dr)
+                    thetabin  = np.arange(-np.pi, np.pi + dtheta, dtheta)
+                    wcorr     = np.zeros((len(rbin), len(thetabin))) # initializing the PDF array
+
+                    SSi  = range(off, len(parList))
+
+                    for frame in tqdm(SSi, desc=f"stress: {sigma}, phi: {phir}", leave=True, total=len(SSi)):
+                        # Getting contMat from interactions
+                        frameList = intList[frame].copy()
+                        p1        = frameList[:, 0].astype(int).copy()
+                        p2        = frameList[:, 1].astype(int).copy()
+                        contState = frameList[:,10].copy()
+                        contMat   = np.zeros((npp, npp), dtype=np.uint8)
+                        mask      = contState == 2
+                        contMat[p1[mask], p2[mask]] = 1
+                        contMat[p2[mask], p1[mask]] = 1
+                        
+                        # k clusters
+                        kneighclusters = kclusters(contMat, k=k)
+                        kclusterFlat   = [item for subset in kneighclusters for item in subset]
+                        
+                        # Particle params
+                        mat = parList[frame].copy()
+                        xp  = mat[:, 2].copy()
+                        zp  = mat[:, 3].copy() # all particle co-ordinates
+                        w   = mat[:, 8].copy()
+                        w  /= srate[frame] #angular velcoity
+                        w  -= np.mean(w)   #fluctuation
+
+                        # Inter-particle distances array 
+                        xmat, zmat = np.outer(xp, np.ones(len(xp))), np.outer(zp, np.ones(len(xp)))
+                        dxij, dzij = xmat.transpose() - xmat, zmat.transpose() - zmat
+
+                        # rigid mat
+                        kneighBool = np.zeros(npp, dtype = bool)
+                        kneighBool[list(set(kclusterFlat))] = True
+                        kneighMat = np.outer(kneighBool, kneighBool)
+
+                        # Lees Edwards boundary:
+                        dxij[dzij >  lz/2.] -= srate[frame]*lx
+                        dxij[dzij < -lz/2.] += srate[frame]*lx
+                        
+                        # peridodic:
+                        dxij[dxij >  lx/2.] -= lx
+                        dzij[dzij >  lz/2.] -= lz
+                        
+                        dxij[dxij < -lx/2.] += lx
+                        dzij[dzij < -lz/2.] += lz
+
+                        dij = np.sqrt(dxij**2 + dzij**2) # Absolute distance btw each pair
+                        tij = np.arctan2(dzij, dxij)     # Angle btw each pair
+                        wij = np.outer(w, w)     # outter product of angular velocity pairs
+                        np.fill_diagonal(wij, 0) # force setting self-correlation to zero
+                        
+                        for ij in range(len(rbin[0:-1])):
+                            condr = np.logical_and(dij >= rbin[ij], dij < (rbin[ij] + dr))
+                            t1ij  = tij[condr & ~kneighMat]
+                            w1ij  = wij[condr & ~kneighMat]
+                            theta_surf = (dtheta/2) * (2*rbin[ij]*dr + dr**2) #different from michel's code
+
+                            for ik in range(len(thetabin[0:-1])):
+                                condt = np.logical_and(t1ij >= thetabin[ik], t1ij < (thetabin[ik] + dtheta))
+                                wcorr[ij, ik] += np.sum(w1ij[condt])/theta_surf
+
+                    #wcorrtheta /= npp/lx/lz  # normalize wrt bulk density value
+                    wcorr /= len(SSi)         # norm wrt number of steps
+                    wcorr /= np.abs(np.mean(wcorr))   # norm wrt mean
+
+                    # Writing the calculated PDF array into a text file
+                    txtFile = open(f'{workDir}/{wCorrFile}', 'w')
+                    txtFile.write('# r bins \n')
+                    txtFile.write(" ".join(map(str, rbin)))
+                    txtFile.write("\n\n")
+
+                    txtFile.write('# theta bins \n')
+                    txtFile.write(" ".join(map(str, thetabin)))
+                    txtFile.write("\n\n")
+
+                    txtFile.write("\n".join(" ".join(map(str, row)) for row in wcorr) + "\n")
+                    txtFile.close()
+
+                    #print(f'Done - NP_{str(npp)}/phi_{phir}\n')
+                    del wcorr, dtheta, dr, rmin, rmax, rbin, thetabin, dij, tij, wij, mat, xp, zp, w
+
+            else:
+                print(f'{workDir} - Not found')
+                
+# terminal dispatcher
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Angular velocity correlations')
-    parser.add_argument('mode', choices=['allparticles', 'rigidpairs', 'nonrigidpairs', 'all'],
+    parser.add_argument('mode', choices=['allparticles', 'rigidpairs', 'nonrigidpairs', 'rignonrigpairs', 'kneighbor', 'nonkneighbor', 'all'],
                         help='Which correlation to compute')
     args = parser.parse_args()
 
     if   args.mode == 'allparticles':   allparticles()
     elif args.mode == 'rigidpairs':     rigidpairs()
     elif args.mode == 'nonrigidpairs':  nonrigidpairs()
+    elif args.mode == 'rignonrigpairs': rignonrigpairs()
+    elif args.mode == 'kneighbor':      kneigh(k=3)
+    elif args.mode == 'nonkneighbor':   nonkneigh(k=3)
     elif args.mode == 'all':
-        allparticles(); rigidpairs(); nonrigidpairs()
+        allparticles(); rigidpairs(); nonrigidpairs(); rignonrigpairs(); kneigh(k=3); nonkneigh(k=3)

@@ -1,0 +1,37 @@
+# Parameter file for generating coarse-grained rigid snapshots
+# Input file for: rigCoarseSnapshots.py
+
+phis       = np.array([770]) / 1000
+off        = 100
+sigmas     = ['10', '50', '100']
+override   = False
+velVectors = 'normalised'    # options: 'normalised', 'unit magnitude'
+frames     = [300, 310]      # options: ['off', 500], [200, 1000], ['start', 'end']
+title      = 'phi'           # options: 'phi', 'sigma', 'all'
+
+# ─── Parameter Descriptions ───────────────────────────────────────────────────
+#
+# phis       : np.array; packing fractions (e.g., np.array([700, 770]) / 1000)
+#
+# off        : int; number of frames to skip from the start to reach steady state
+#
+# sigmas     : list of str; target stress values (e.g., ['10', '50', '100'])
+#
+# override   : bool; if True, regenerate and overwrite existing figures;
+#              if False, skip frames where output already exists
+#
+# velVectors : str; velocity vector display mode —
+#                'normalised'     : vectors scaled relative to the maximum magnitude
+#                'unit magnitude' : all vectors drawn at equal unit length
+#
+# frames     : list of length 2; frame range to process. Accepted formats:
+#                [int, int]       : explicit start and end frames (e.g., [200, 1000])
+#                ['off', int]     : from steady-state offset to a specific frame
+#                ['start', 'end'] : full available range
+#
+# title      : str; parameters to display in the figure title (alongside strain) —
+#                'phi'   : show packing fraction only
+#                'sigma' : show stress value only
+#                'all'   : show both phi and sigma
+#
+# ──────────────────────────────────────────────────────────────────────────────
