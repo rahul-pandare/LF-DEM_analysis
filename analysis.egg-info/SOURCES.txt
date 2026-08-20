@@ -13,7 +13,10 @@ src/angVelSnapshots.py
 src/angularContacts.py
 src/angularForce.py
 src/angularStress.py
+src/angularVelocityCorrelations.py
+src/angularVelocityCorrelations_.py
 src/contacts.py
+src/contourParams.py
 src/copyFiles.py
 src/fricPartsIDs.py
 src/kneighbour.py
@@ -24,10 +27,13 @@ src/makeMovie.py
 src/makeRigSnapshots.py
 src/myFunctions.py
 src/readFiles.py
+src/rigCoarseSnapshots.py
+src/rigCoarseSnapshotsPhi.py
 src/rigFilesGenerator.py
 src/rigPers.py
 src/rigPers_random.py
 src/setup.py
+src/stiffnessCoeff.py
 src/systemSnapshot.py
 src/systemSnapshots.py
 src/systemSnapshots_LLconts.py
