@@ -48,7 +48,7 @@ for j, arj in enumerate(ar):
                     ntaus      = len(clusterIDs[off:])
 
                     for ii,samplelist in enumerate(clusterIDs):
-                        if not np.isnan(samplelist)[0]:
+                        if not np.isnan(samplelist)[0] and len(samplelist)>2:
                             rigMatrix[ii][samplelist] = True
                     
                     window = rigMatrix[off:]

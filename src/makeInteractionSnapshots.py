@@ -106,13 +106,13 @@ for j in range(len(phi)):
                     pi        = np.array([int(x) for x in frameList[:,0]])
                     pj        = np.array([int(x) for x in frameList[:,1]])
 
-                    normxij   = frameList[:,2]
-                    normzij   = frameList[:,4]
-                    gapij     = frameList[:,5]
+                    normxij   = frameList[:, 2]
+                    normzij   = frameList[:, 4]
+                    gapij     = frameList[:, 5]
                     contState = frameList[:,10]
-                    lubNorm   = frameList[:,6]
-                    lubTangx  = frameList[:,7]
-                    lubTangz  = frameList[:,9]
+                    lubNorm   = frameList[:, 6]
+                    lubTangx  = frameList[:, 7]
+                    lubTangz  = frameList[:, 9]
                     contNorm  = frameList[:,11]
                     contTangx = frameList[:,12]
                     contTangz = frameList[:,14]

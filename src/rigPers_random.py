@@ -60,7 +60,10 @@ for j, arj in enumerate(ar):
                         for tau in tqdm(range(1, ntaus), desc=f'phi_{phir}: ', unit='lag', leave=True, ncols=80):
                             ctau.append(np.mean(window[:-tau] * window[tau:]))
 
-                        ctau_norm = [x/ctau[0] for x in ctau]   
+                        ctau  = np.array(ctau)
+                        ctau -= frig**2
+                        ctau_norm = ctau/ctau[0]
+                        #ctau_norm = [x/ctau[0] for x in ctau]   
                         rigPers = open(f'{workDir}/{rigPersFile}', "w")
                         rigPers.write('Delta gamma       C' + '\n')
                         for k in range(ntaus):
